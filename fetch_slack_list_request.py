@@ -157,22 +157,20 @@ def get_user_surname(client, user_id):
         return user_id
 
 
-def get_reply_names(client, parent_ts):
-    """スレッドに返信した人の苗字リスト（岡菜保除く）を返す"""
+def get_reaction_names(client, ts):
+    """【リスト作成依頼】投稿に:woman-gesturing-ok:リアクションした人の苗字リストを返す"""
     try:
-        res = client.conversations_replies(channel=SLACK_CHANNEL_ID, ts=parent_ts)
-        messages = res.get("messages", [])
-        seen = set()
-        names = []
-        for msg in messages[1:]:  # 親投稿はスキップ
-            uid = msg.get("user", "")
-            if not uid or uid == "U02KSNGJJ4C" or uid in seen:
-                continue
-            seen.add(uid)
-            names.append(get_user_surname(client, uid))
-        return "、".join(names)
+        res = client.reactions_get(channel=SLACK_CHANNEL_ID, timestamp=ts)
+        message = res.get("message", {})
+        for r in message.get("reactions", []):
+            if r.get("name") == REACTION_NAME:
+                names = []
+                for uid in r.get("users", []):
+                    names.append(get_user_surname(client, uid))
+                return "、".join(names)
     except SlackApiError:
-        return ""
+        pass
+    return ""
 
 
 def extract_progress_report(text):
@@ -294,7 +292,7 @@ def register_message(client, ss, text, ts, thread_ts=None):
     mgmt_id = make_management_id(ts)
     anken   = extract_field(text, ["案件名"])
     content = re.sub(r'[\r\n]+', ' ', extract_field(text, ["内容"], multiline=True)).strip()
-    f_names = get_reply_names(client, thread_ts or ts)
+    f_names = get_reaction_names(client, ts)
     g_check = has_csv_reply(client, thread_ts or ts)
 
     a_col    = ws.col_values(1)
@@ -406,9 +404,9 @@ def update_existing_rows(client, ss):
 
             parent_ts = thread_ts or ts
 
-            # F列: スレッド返信者（岡菜保除く）
+            # F列: :woman-gesturing-ok: リアクション者
             current_f = row[5] if len(row) > 5 else ""
-            new_f     = get_reply_names(client, parent_ts)
+            new_f     = get_reaction_names(client, ts)
             if new_f and new_f != current_f:
                 ws.update_cell(i, 6, new_f)
                 print(f"  → F列更新: {tab} 行{i} → {new_f}")
