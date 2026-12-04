@@ -84,7 +84,7 @@ BODY_SHIRYO_SECURITY = """\
 https://x.gd/FuxM6
 
 【資料Ⅱ】
-https://x.gd/0bKCz
+https://x.gd/iYRc7
 
 ご不明な点などございましたら、本メールの返信にて鈴木までお問い合わせください。
 ご確認のほど、よろしくお願いいたします。

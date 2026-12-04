@@ -449,9 +449,9 @@ def update_existing_rows(client, ss):
                 if current_done not in ("TRUE", "True", True):
                     ws.update_cell(i, COL_DONE[tab], True)
                     print(f"  → 作業終了チェック: {tab} 行{i}")
-                # 作業メモを空白に戻す
-                ws.update_cell(i, COL_PROGRESS[tab], "")
-                print(f"  → 作業メモクリア: {tab} 行{i}")
+                    # 作業メモを空白に戻す（初回のみ）
+                    ws.update_cell(i, COL_PROGRESS[tab], "")
+                    print(f"  → 作業メモクリア: {tab} 行{i}")
 
             # リマインド: 3日経過 かつ 条件未達成 かつ 未送信
             # Tasukaruタブ: H列(index=7)にクライアント依頼日があればその日付を基準にする
