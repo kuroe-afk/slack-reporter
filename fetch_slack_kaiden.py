@@ -85,29 +85,8 @@ def get_today_summary_channel_names(client, today_oldest):
     return channel_names
 
 
-def build_channel_name_to_id_map(client):
-    """Slack APIでチャンネル名→チャンネルIDのマップを作成"""
-    name_to_id = {}
-    cursor = None
-    while True:
-        kwargs = {"exclude_archived": True, "types": "public_channel,private_channel", "limit": 200}
-        if cursor:
-            kwargs["cursor"] = cursor
-        try:
-            res = client.conversations_list(**kwargs)
-        except SlackApiError as e:
-            print(f"  → チャンネル一覧取得失敗: {e.response.get('error')}")
-            break
-        for ch in res.get("channels", []):
-            name_to_id[ch.get("name", "")] = ch["id"]
-        cursor = res.get("response_metadata", {}).get("next_cursor")
-        if not cursor:
-            break
-    return name_to_id
-
-
 def build_maps(all_values):
-    """日付列インデックスとチャンネルID→行インデックスのマップを作成"""
+    """日付列インデックスとC列案件名→行インデックスのマップを作成"""
     header_row = all_values[0]
     date_col_map = {}
     for col_idx, cell in enumerate(header_row):
@@ -115,14 +94,14 @@ def build_maps(all_values):
         if nd and nd not in date_col_map:
             date_col_map[nd] = col_idx
 
-    # C列（index=2）のチャンネルIDで行を引く
+    # C列（index=2）のSlack案件名で行を引く
     channel_id_row_map = {}
     for row_idx, row in enumerate(all_values):
         if row_idx == 0:
             continue
-        ch_id = row[2].strip() if len(row) > 2 else ""
-        if ch_id and ch_id not in channel_id_row_map:
-            channel_id_row_map[ch_id] = row_idx
+        slack_name = row[2].strip() if len(row) > 2 else ""
+        if slack_name and slack_name not in channel_id_row_map:
+            channel_id_row_map[slack_name] = row_idx
 
     return date_col_map, channel_id_row_map
 
@@ -145,29 +124,13 @@ def main():
 
     today_oldest = today.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
 
-    # 架電案件一覧から案件名（チャンネル名）を取得
+    # 架電案件一覧から案件名を取得
     print("架電案件一覧メッセージを取得中...")
     channel_names = get_today_summary_channel_names(slack, today_oldest)
     if not channel_names:
         print("今日の架電案件一覧メッセージが見つかりませんでした。")
         return
     print(f"  → 案件名: {channel_names}")
-
-    # チャンネル名→IDのマップを作成
-    print("チャンネル名→IDを変換中...")
-    name_to_id = build_channel_name_to_id_map(slack)
-    target_channel_ids = []
-    for name in channel_names:
-        ch_id = name_to_id.get(name)
-        if ch_id:
-            target_channel_ids.append(ch_id)
-            print(f"  → {name}: {ch_id}")
-        else:
-            print(f"  → {name}: チャンネルID不明（スキップ）")
-
-    if not target_channel_ids:
-        print("照合できるチャンネルIDがありませんでした。")
-        return
 
     # スプレッドシート読み込み
     print("スプレッドシートを読み込み中...")
@@ -182,17 +145,17 @@ def main():
     col_idx = date_col_map[today_str]
     print(f"  {today_str} → 列 {col_idx + 1}")
 
-    # 〇を入力
+    # 〇を入力（C列の案件名と照合）
     updates = []
-    for ch_id in target_channel_ids:
-        row_idx = channel_id_row_map.get(ch_id)
+    for name in channel_names:
+        row_idx = channel_id_row_map.get(name)
         if row_idx is None:
-            print(f"  {ch_id}: スプシC列に見つかりません（スキップ）")
+            print(f"  {name}: スプシC列に見つかりません（スキップ）")
             continue
 
         current = all_values[row_idx][col_idx] if col_idx < len(all_values[row_idx]) else ""
         if current == "〇":
-            print(f"  行{row_idx + 1}: 既に〇（スキップ）")
+            print(f"  {name}: 既に〇（スキップ）")
             continue
 
         r = row_idx + 1
@@ -201,7 +164,7 @@ def main():
             "range": gspread.utils.rowcol_to_a1(r, c),
             "values": [["〇"]],
         })
-        anken_name = all_values[row_idx][1] if len(all_values[row_idx]) > 1 else ch_id
+        anken_name = all_values[row_idx][1] if len(all_values[row_idx]) > 1 else name
         print(f"  {anken_name}: 〇 を入力 (行{r}列{c})")
 
     if updates:
