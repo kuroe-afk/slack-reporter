@@ -1,7 +1,8 @@
 """
-架電開始チェック → スプレッドシート〇入力
-平日 10:30 / 17:30 JST に実行
-各チャンネルで今日の【架電開始】投稿を確認し、B案件名シートに〇を入力する
+架電案件サマリーメッセージ → スプレッドシート〇入力
+平日11:00 JST に実行
+sangosama-業務連絡・事務専用チャンネルに届いた架電案件一覧を読み取り、
+スプシC列のチャンネルIDと照合して当日列に〇を入力する
 """
 
 import os
@@ -21,26 +22,16 @@ SLACK_BOT_TOKEN  = os.getenv("SLACK_BOT_TOKEN")
 SPREADSHEET_ID   = "1xbvLkaaTE2X9NSSprjRJIAUflhJYvO6t0IdR9abHKKU"
 SHEET_GID        = 762448710
 CREDENTIALS_FILE = "credentials.json"
-KAIDEN_KEYWORD   = "【架電開始】"
 
 JST = ZoneInfo("Asia/Tokyo")
 
-# チャンネルID → 案件名（スプレッドシート上の行ラベル）
-CHANNEL_ANKEN = {
-    "C0ATN807RNG": "MIRAI",        # miraisama
-    "C08SM1MTW4W": "ixrea",        # ixrea
-    "C07959RG11V": "サムライズ",    # サムライズさま
-    "C07KPLGTDS4": "tasukaru_shinki",  # tasukaru-shinnki
-    "C0BJSJA4AN7": "採用代行",     # 採用代行
-    "C0BP0UGLFEH": "DATAREIN",     # DATAREIN
-    "C0CCHDLUWSG": "Lean",         # Lean Stack
-    "C0CCGBKU43T": "MKP.Company",  # MKP.Company
-    "C0BUN69V2JE": "イレーションズ",  # イレーションズ
-    "C0C1Z1GCUMA": "kagami",       # kagami
-    "C0C2Q4NGCTA": "zoom-phone",   # zoom-phone
-    "C0C5Z8XKVD1": "connect",      # connect
-    "C0C2R48J7J6": "tos-works",    # tos-works
-}
+# 架電案件一覧が届くチャンネル
+SUMMARY_CHANNELS = [
+    "C065MRTNNUA",  # sangosama-業務連絡
+    "C07DE0GFZPV",  # 事務専用チャンネル
+]
+
+SUMMARY_HEADER = "本日の架電案件一覧です。"
 
 
 def open_sheet():
@@ -69,8 +60,54 @@ def normalize_date(cell_value):
     return v
 
 
+def get_today_summary_channel_names(client, today_oldest):
+    """架電案件一覧メッセージから案件名（チャンネル名）リストを取得"""
+    channel_names = []
+    for ch_id in SUMMARY_CHANNELS:
+        try:
+            res = client.conversations_history(
+                channel=ch_id, oldest=str(today_oldest), limit=50)
+            for msg in res.get("messages", []):
+                text = msg.get("text", "")
+                if SUMMARY_HEADER not in text:
+                    continue
+                # 「・案件名　@〇〇」の案件名部分を抽出
+                for line in text.splitlines():
+                    m = re.match(r'[・•]\s*(.+?)[　\s]', line)
+                    if m:
+                        name = m.group(1).strip()
+                        if name and name not in channel_names:
+                            channel_names.append(name)
+                print(f"  → {ch_id} から {len(channel_names)} 件の案件名を取得")
+                break
+        except SlackApiError as e:
+            print(f"  → {ch_id} 取得失敗: {e.response.get('error')}")
+    return channel_names
+
+
+def build_channel_name_to_id_map(client):
+    """Slack APIでチャンネル名→チャンネルIDのマップを作成"""
+    name_to_id = {}
+    cursor = None
+    while True:
+        kwargs = {"exclude_archived": True, "types": "public_channel,private_channel", "limit": 200}
+        if cursor:
+            kwargs["cursor"] = cursor
+        try:
+            res = client.conversations_list(**kwargs)
+        except SlackApiError as e:
+            print(f"  → チャンネル一覧取得失敗: {e.response.get('error')}")
+            break
+        for ch in res.get("channels", []):
+            name_to_id[ch.get("name", "")] = ch["id"]
+        cursor = res.get("response_metadata", {}).get("next_cursor")
+        if not cursor:
+            break
+    return name_to_id
+
+
 def build_maps(all_values):
-    """日付列インデックスと案件行インデックスのマップを作成"""
+    """日付列インデックスとチャンネルID→行インデックスのマップを作成"""
     header_row = all_values[0]
     date_col_map = {}
     for col_idx, cell in enumerate(header_row):
@@ -78,34 +115,16 @@ def build_maps(all_values):
         if nd and nd not in date_col_map:
             date_col_map[nd] = col_idx
 
-    anken_row_map = {}
-    all_anken = set(CHANNEL_ANKEN.values())
+    # C列（index=2）のチャンネルIDで行を引く
+    channel_id_row_map = {}
     for row_idx, row in enumerate(all_values):
-        for cell in row:
-            stripped = cell.strip()
-            if stripped in all_anken and stripped not in anken_row_map:
-                anken_row_map[stripped] = row_idx
-                break
+        if row_idx == 0:
+            continue
+        ch_id = row[2].strip() if len(row) > 2 else ""
+        if ch_id and ch_id not in channel_id_row_map:
+            channel_id_row_map[ch_id] = row_idx
 
-    return date_col_map, anken_row_map
-
-
-def check_kaiden_today(client, channel_id):
-    """今日の【架電開始】投稿があればTrueを返す"""
-    now = datetime.datetime.now(tz=JST)
-    today_start = now.replace(hour=0, minute=0, second=0, microsecond=0)
-    try:
-        res = client.conversations_history(
-            channel=channel_id,
-            oldest=str(today_start.timestamp()),
-            limit=200,
-        )
-        for msg in res.get("messages", []):
-            if KAIDEN_KEYWORD in msg.get("text", ""):
-                return True
-    except SlackApiError as e:
-        print(f"  取得エラー ({channel_id}): {e.response.get('error')}")
-    return False
+    return date_col_map, channel_id_row_map
 
 
 def main():
@@ -122,12 +141,39 @@ def main():
         print(f"今日は週末（{today_str}）のためスキップします")
         return
 
-    print(f"架電開始チェック: {today_str}")
-    print(f"スプレッドシートを読み込み中...")
+    print(f"架電〇入力: {today_str}")
 
+    today_oldest = today.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
+
+    # 架電案件一覧から案件名（チャンネル名）を取得
+    print("架電案件一覧メッセージを取得中...")
+    channel_names = get_today_summary_channel_names(slack, today_oldest)
+    if not channel_names:
+        print("今日の架電案件一覧メッセージが見つかりませんでした。")
+        return
+    print(f"  → 案件名: {channel_names}")
+
+    # チャンネル名→IDのマップを作成
+    print("チャンネル名→IDを変換中...")
+    name_to_id = build_channel_name_to_id_map(slack)
+    target_channel_ids = []
+    for name in channel_names:
+        ch_id = name_to_id.get(name)
+        if ch_id:
+            target_channel_ids.append(ch_id)
+            print(f"  → {name}: {ch_id}")
+        else:
+            print(f"  → {name}: チャンネルID不明（スキップ）")
+
+    if not target_channel_ids:
+        print("照合できるチャンネルIDがありませんでした。")
+        return
+
+    # スプレッドシート読み込み
+    print("スプレッドシートを読み込み中...")
     ws = open_sheet()
     all_values = ws.get_all_values()
-    date_col_map, anken_row_map = build_maps(all_values)
+    date_col_map, channel_id_row_map = build_maps(all_values)
 
     if today_str not in date_col_map:
         print(f"スプレッドシートに {today_str} の列が存在しません。スキップします。")
@@ -136,30 +182,27 @@ def main():
     col_idx = date_col_map[today_str]
     print(f"  {today_str} → 列 {col_idx + 1}")
 
+    # 〇を入力
     updates = []
-    for ch_id, anken in CHANNEL_ANKEN.items():
-        if anken not in anken_row_map:
-            print(f"  [!] 案件行が見つかりません: {anken}")
+    for ch_id in target_channel_ids:
+        row_idx = channel_id_row_map.get(ch_id)
+        if row_idx is None:
+            print(f"  {ch_id}: スプシC列に見つかりません（スキップ）")
             continue
 
-        row_idx = anken_row_map[anken]
         current = all_values[row_idx][col_idx] if col_idx < len(all_values[row_idx]) else ""
-
         if current == "〇":
-            print(f"  {anken}: 既に〇 (スキップ)")
+            print(f"  行{row_idx + 1}: 既に〇（スキップ）")
             continue
 
-        found = check_kaiden_today(slack, ch_id)
-        if found:
-            r = row_idx + 1
-            c = col_idx + 1
-            updates.append({
-                "range": gspread.utils.rowcol_to_a1(r, c),
-                "values": [["〇"]],
-            })
-            print(f"  {anken}: 【架電開始】確認 -> 〇 を入力 (行{r}列{c})")
-        else:
-            print(f"  {anken}: 【架電開始】なし")
+        r = row_idx + 1
+        c = col_idx + 1
+        updates.append({
+            "range": gspread.utils.rowcol_to_a1(r, c),
+            "values": [["〇"]],
+        })
+        anken_name = all_values[row_idx][1] if len(all_values[row_idx]) > 1 else ch_id
+        print(f"  {anken_name}: 〇 を入力 (行{r}列{c})")
 
     if updates:
         print(f"\n{len(updates)} セルを更新中...")
