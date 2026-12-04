@@ -650,6 +650,64 @@ def process_manual_darts(client, nahooka_client, ss):
     print("  → 手動ダーツ確認完了")
 
 
+def fetch_dart_point_inquiry(client, nahooka_client, ss, processed_keys):
+    """ダーツチャンネルで【ダース件数】と投稿した人に残ポイントをDMで通知する
+    処理済みの場合は元投稿に:white_check_mark:リアクションのみ
+    """
+    INQUIRY_KEYWORD = "【ダース件数】"
+    ws_pts = ss.worksheet(SHEET_POINTS)
+
+    try:
+        oldest_7d = datetime.datetime.now(tz=ZoneInfo("Asia/Tokyo")) - datetime.timedelta(days=7)
+        res  = client.conversations_history(
+            channel=DART_CHANNEL, limit=200, oldest=str(oldest_7d.timestamp()))
+        msgs = res.get("messages", [])
+    except SlackApiError as e:
+        print(f"  → 【ダース件数】取得失敗: {e.response.get('error')}")
+        return []
+
+    new_keys = []
+    for msg in msgs:
+        if INQUIRY_KEYWORD not in msg.get("text", ""):
+            continue
+        user_id = msg.get("user", "")
+        ts      = msg.get("ts", "")
+        if not user_id or not ts:
+            continue
+
+        key = f"dartinquiry_{ts}_{user_id}"
+        if key in processed_keys:
+            # 処理済み → :white_check_mark: リアクション
+            try:
+                client.reactions_add(channel=DART_CHANNEL, timestamp=ts, name="white_check_mark")
+            except SlackApiError as e:
+                if e.response.get("error") != "already_reacted":
+                    print(f"  → リアクション失敗: {e.response.get('error')}")
+            continue
+
+        # ポイント取得
+        users = load_users(ws_pts)
+        _, row = get_user(users, user_id)
+        cur_pts = _int(row[C_PTS] if len(row) > C_PTS else 0)
+        user_name = get_user_name(client, user_id)
+
+        # DM送信
+        send_dm(nahooka_client, user_id,
+                f"🎯 {user_name} さんの現在の残ポイントは *{cur_pts}pt* です！")
+        print(f"  → 【ダース件数】DM送信: {user_name} / {cur_pts}pt")
+
+        # :white_check_mark: リアクション
+        try:
+            client.reactions_add(channel=DART_CHANNEL, timestamp=ts, name="white_check_mark")
+        except SlackApiError as e:
+            if e.response.get("error") != "already_reacted":
+                print(f"  → リアクション失敗: {e.response.get('error')}")
+
+        new_keys.append(key)
+
+    return new_keys
+
+
 def fetch_roulette_requests(client, processed_keys):
     """ダーツチャンネルのスレッドから【ルーレット】を検知
     after_tsではなく処理済みキーで重複排除する（古いスレッドへの返信も対応）
@@ -835,6 +893,12 @@ def main():
     # ── 手動ダーツ処理 ──
     print("手動ダーツ依頼を確認中...")
     process_manual_darts(client, nahooka_client, ss)
+
+    # ── 【ダース件数】残ポイント照会 ──
+    print("【ダース件数】照会を確認中...")
+    inquiry_keys = fetch_dart_point_inquiry(client, nahooka_client, ss, processed_keys)
+    if inquiry_keys:
+        add_processed_keys(ws_proc, inquiry_keys)
 
     # ── ルーレット処理 ──
     print("【ルーレット】依頼を確認中...")
