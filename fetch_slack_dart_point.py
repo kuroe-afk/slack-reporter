@@ -410,8 +410,8 @@ def process_roulette(client, nahooka_client, ss, user_id, thread_ts):
             new_spin_slots[i] = cm
             break
 
-    # ── 月データ更新（ポイントは消費しない） ──
-    new_pts  = cur_pts
+    # ── 月データ更新（ルーレット消費分を差し引く） ──
+    new_pts  = max(cur_pts - POINTS_TO_SPIN, 0)
     new_lwin = cm if won else lwin
     to_total = _int(row[C_TOT] if len(row) > C_TOT else 0)
     upsert_user(ws_pts, users, user_id,

@@ -31,7 +31,15 @@ CHANNEL_ANKEN = {
     "C08SM1MTW4W": "ixrea",        # ixrea
     "C07959RG11V": "サムライズ",    # サムライズさま
     "C07KPLGTDS4": "tasukaru_shinki",  # tasukaru-shinnki
-    "C0BJSJA4AN7": "採用代行",          # 採用代行
+    "C0BJSJA4AN7": "採用代行",     # 採用代行
+    "C0BP0UGLFEH": "DATAREIN",     # DATAREIN
+    "C0CCHDLUWSG": "Lean",         # Lean Stack
+    "C0CCGBKU43T": "MKP.Company",  # MKP.Company
+    "C0BUN69V2JE": "イレーションズ",  # イレーションズ
+    "C0C1Z1GCUMA": "kagami",       # kagami
+    "C0C2Q4NGCTA": "zoom-phone",   # zoom-phone
+    "C0C5Z8XKVD1": "connect",      # connect
+    "C0C2R48J7J6": "tos-works",    # tos-works
 }
 
 
