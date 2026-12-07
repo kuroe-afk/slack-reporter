@@ -232,7 +232,7 @@ def needs_reminder(tab, row):
     return False
 
 
-SKIP_KEYWORDS = ["【期限なし】", "【保留】"]
+SKIP_KEYWORDS = ["【期限なし】", "【保留】", "【作業終了】"]
 
 def already_reminded(client, ts):
     """スレッドにリマインド済み・期限なし・保留があればリマインド不要とみなす"""
@@ -470,6 +470,8 @@ def update_existing_rows(client, ss):
                 base_dt = datetime.datetime.fromtimestamp(float(ts), tz=ZoneInfo("Asia/Tokyo"))
             age = datetime.datetime.now(tz=ZoneInfo("Asia/Tokyo")) - base_dt
             if current_progress in ("期限なし", "保留"):
+                continue
+            if is_done:
                 continue
             if age.days >= REMINDER_DAYS and needs_reminder(tab, row) and not already_reminded(client, parent_ts):
                 send_reminder(client, parent_ts)
