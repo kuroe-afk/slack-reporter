@@ -25,6 +25,7 @@ load_dotenv()
 
 SLACK_BOT_TOKEN      = os.getenv("SLACK_BOT_TOKEN")
 SLACK_CHANNEL_ID     = "C0BTZ2AJX0A"   # エクスキー--ai
+WEBINAR_CHANNEL_ID   = "C08V0KHN6KS"   # エクスキー--ウェビナー
 SLACK_NOTIFY_CHANNEL = "C0BC7SYFP36"   # クライアント報告用--下書き--
 SLACK_MENTION        = os.getenv("SLACK_MENTION", "")
 
@@ -38,7 +39,9 @@ REFRESH_TOKEN_EXKEY  = os.getenv("GMAIL_REFRESH_TOKEN_EXKEY")
 KEYWORDS     = ["【アポ", "【見込み", "【資料"]
 FETCH_LIMIT  = 50
 LAST_TS_FILE = "last_timestamp_exkey_ai.txt"
+LAST_TS_FILE_WEBINAR = "last_timestamp_exkey_webinar.txt"
 SOURCE_CHANNEL_NAME = "エクスキー--ai"
+SOURCE_CHANNEL_NAME_WEBINAR = "エクスキー--ウェビナー"
 
 # ── 資料用Gmail ──
 MAIL_FROM_SHIRYO = "exkey@tasukaru39.com"
@@ -194,27 +197,27 @@ def check_in_sheet(records, text):
 
 # ── Slack ──
 
-def load_last_timestamp():
-    if os.path.exists(LAST_TS_FILE):
-        with open(LAST_TS_FILE, "r") as f:
+def load_last_timestamp(filepath=LAST_TS_FILE):
+    if os.path.exists(filepath):
+        with open(filepath, "r") as f:
             return f.read().strip()
     return None
 
 
-def save_last_timestamp(ts):
-    with open(LAST_TS_FILE, "w") as f:
+def save_last_timestamp(ts, filepath=LAST_TS_FILE):
+    with open(filepath, "w") as f:
         f.write(str(ts))
 
 
-def fetch_messages(client):
-    last_ts  = load_last_timestamp()
+def fetch_messages(client, channel_id=SLACK_CHANNEL_ID, ts_file=LAST_TS_FILE):
+    last_ts  = load_last_timestamp(ts_file)
     fetch_ts = datetime.datetime.now(tz=ZoneInfo("Asia/Tokyo")).timestamp()
     if not last_ts:
         print("前回の記録が見つからないため、これ以降の投稿のみを対象にします")
         last_ts = str(fetch_ts)
     else:
         print("前回以降の新着を取得中...")
-    res = client.conversations_history(channel=SLACK_CHANNEL_ID, limit=FETCH_LIMIT, oldest=last_ts)
+    res = client.conversations_history(channel=channel_id, limit=FETCH_LIMIT, oldest=last_ts)
     messages = res.get("messages", [])
     print(f"  → {len(messages)} 件取得")
     return messages, fetch_ts
@@ -321,76 +324,151 @@ def main():
         print(f"スプレッドシートエラー: {e}")
         return
 
+    # ── エクスキー--ai チャンネル ──
     print(f"Slackチャンネル {SLACK_CHANNEL_ID} から取得中...")
     try:
-        messages, fetch_ts = fetch_messages(slack)
+        messages, fetch_ts = fetch_messages(slack, SLACK_CHANNEL_ID, LAST_TS_FILE)
         filtered           = filter_messages(messages, bot_user_id)
 
         if not filtered:
             print("新着の対象投稿はありませんでした。")
-            save_last_timestamp(fetch_ts)
-            return
+        else:
+            for msg in filtered:
+                text        = msg["本文"]
+                poster_name = fetch_user_name(slack, msg["投稿者ID"])
 
-        for msg in filtered:
-            text        = msg["本文"]
-            poster_name = fetch_user_name(slack, msg["投稿者ID"])
+                try:
+                    if "【資料" in text:
+                        match  = check_in_sheet(shiryo_records, text)
+                        status = "registered" if match else "unregistered"
+                        company    = extract_field(text, ["企業名", "会社名", "社名"]) or "（会社名）"
+                        raw_person = extract_field(text, ["氏名", "担当者名", "担当者"])
+                        person     = extract_name(raw_person) if raw_person else "（担当者名）"
+                        to_email   = extract_field(text, ["e-mail", "mail", "メール", "Email"]) or ""
+                        draft_status = "ok"
+                        try:
+                            gmail_exkey = get_gmail_service(REFRESH_TOKEN_EXKEY)
+                            create_gmail_draft(
+                                gmail_exkey,
+                                sender=MAIL_FROM_SHIRYO,
+                                to=to_email,
+                                cc=MAIL_CC_SHIRYO,
+                                subject=SUBJECT_SHIRYO,
+                                body=BODY_SHIRYO.format(company=company, person=person),
+                            )
+                        except Exception as e:
+                            draft_status = "error"
+                            print(f"  → Gmail下書き作成失敗: {e}")
+                        print(f"  → 【資料】Gmail下書き作成: {company} / {person} / To:{to_email}")
+                        post_thread_reply(slack, msg["タイムスタンプ"], status, draft_status, is_shiryo=True)
 
-            try:
-                if "【資料" in text:
-                    match  = check_in_sheet(shiryo_records, text)
-                    status = "registered" if match else "unregistered"
-                    company    = extract_field(text, ["企業名", "会社名", "社名"]) or "（会社名）"
-                    raw_person = extract_field(text, ["氏名", "担当者名", "担当者"])
-                    person     = extract_name(raw_person) if raw_person else "（担当者名）"
-                    to_email   = extract_field(text, ["e-mail", "mail", "メール", "Email"]) or ""
-                    draft_status = "ok"
-                    try:
-                        gmail_exkey = get_gmail_service(REFRESH_TOKEN_EXKEY)
-                        create_gmail_draft(
-                            gmail_exkey,
-                            sender=MAIL_FROM_SHIRYO,
-                            to=to_email,
-                            cc=MAIL_CC_SHIRYO,
-                            subject=SUBJECT_SHIRYO,
-                            body=BODY_SHIRYO.format(company=company, person=person),
-                        )
-                    except Exception as e:
-                        draft_status = "error"
-                        print(f"  → Gmail下書き作成失敗: {e}")
-                    print(f"  → 【資料】Gmail下書き作成: {company} / {person} / To:{to_email}")
-                    post_thread_reply(slack, msg["タイムスタンプ"], status, draft_status, is_shiryo=True)
+                    elif "【アポ" in text:
+                        match  = check_in_sheet(apo_records, text)
+                        status = "registered" if match else "unregistered"
+                        body   = clean_slack_text(text[text.find("【アポ"):].strip())
+                        draft_text = TEMPLATE_APO.format(body=body)
+                        post_to_notify(slack, msg, status, poster_name, draft_text)
+                        post_thread_reply(slack, msg["タイムスタンプ"], status)
+                        print(f"  → 【アポ】通知投稿完了")
 
-                elif "【アポ" in text:
-                    match  = check_in_sheet(apo_records, text)
-                    status = "registered" if match else "unregistered"
-                    body   = clean_slack_text(text[text.find("【アポ"):].strip())
-                    draft_text = TEMPLATE_APO.format(body=body)
-                    post_to_notify(slack, msg, status, poster_name, draft_text)
-                    post_thread_reply(slack, msg["タイムスタンプ"], status)
-                    print(f"  → 【アポ】通知投稿完了")
+                    elif "【見込み" in text:
+                        match  = check_in_sheet(mikomi_records, text)
+                        status = "registered" if match else "unregistered"
+                        body   = clean_slack_text(text[text.find("【見込み"):].strip())
+                        draft_text = TEMPLATE_MIKOMI.format(body=body)
+                        post_to_notify(slack, msg, status, poster_name, draft_text)
+                        post_thread_reply(slack, msg["タイムスタンプ"], status)
+                        print(f"  → 【見込み】通知投稿完了")
 
-                elif "【見込み" in text:
+                    add_reaction(slack, msg["タイムスタンプ"])
+
+                except Exception as e:
+                    print(f"  → 処理失敗: {e}")
+
+        save_last_timestamp(fetch_ts, LAST_TS_FILE)
+
+    except SlackApiError as e:
+        code = e.response.get("error", "不明")
+        print(f"Slack APIエラー ({SLACK_CHANNEL_ID}): {code}")
+        if code == "not_in_channel":
+            print("→ Botをチャンネルに招待してください（Slackで /invite @kuroe2）")
+
+    # ── エクスキー--ウェビナー チャンネル（【見込み】のみ） ──
+    print(f"\nSlackチャンネル {WEBINAR_CHANNEL_ID}（ウェビナー）から取得中...")
+    try:
+        webinar_messages, webinar_fetch_ts = fetch_messages(slack, WEBINAR_CHANNEL_ID, LAST_TS_FILE_WEBINAR)
+        webinar_filtered = [
+            {
+                "投稿日時": datetime.datetime.fromtimestamp(
+                    float(msg.get("ts", 0)), tz=ZoneInfo("Asia/Tokyo")
+                ).strftime("%Y-%m-%d %H:%M:%S"),
+                "投稿者ID":           msg.get("user", "不明"),
+                "本文":               msg.get("text", ""),
+                "マッチしたキーワード": "【見込み】",
+                "タイムスタンプ":      msg.get("ts", ""),
+            }
+            for msg in webinar_messages
+            if "【見込み" in msg.get("text", "")
+            and not any(bot_user_id in r.get("users", []) for r in msg.get("reactions", []))
+        ]
+        print(f"  → キーワード一致: {len(webinar_filtered)} 件")
+
+        if not webinar_filtered:
+            print("新着の対象投稿はありませんでした。")
+        else:
+            for msg in webinar_filtered:
+                text        = msg["本文"]
+                poster_name = fetch_user_name(slack, msg["投稿者ID"])
+                try:
                     match  = check_in_sheet(mikomi_records, text)
                     status = "registered" if match else "unregistered"
                     body   = clean_slack_text(text[text.find("【見込み"):].strip())
                     draft_text = TEMPLATE_MIKOMI.format(body=body)
-                    post_to_notify(slack, msg, status, poster_name, draft_text)
-                    post_thread_reply(slack, msg["タイムスタンプ"], status)
-                    print(f"  → 【見込み】通知投稿完了")
 
-                add_reaction(slack, msg["タイムスタンプ"])
+                    # ウェビナーチャンネル用の通知（元チャンネル名を上書き）
+                    check_label = "✅ スプシ登録済み" if status == "registered" else "⚠️ スプシ未登録（要確認）"
+                    try:
+                        permalink = slack.chat_getPermalink(
+                            channel=WEBINAR_CHANNEL_ID, message_ts=msg["タイムスタンプ"]
+                        )["permalink"]
+                    except Exception:
+                        permalink = ""
+                    notify_text = (
+                        f"*【元チャンネル】* #{SOURCE_CHANNEL_NAME_WEBINAR}　"
+                        f"*【投稿日時】* {msg['投稿日時']}　"
+                        f"*【投稿者】* {poster_name}　"
+                        f"*【スプシ照合】* {check_label}\n"
+                        f"元スレッド：{permalink}\n"
+                        f"{'─' * 40}\n"
+                        f"{draft_text}"
+                    )
+                    slack.chat_postMessage(channel=SLACK_NOTIFY_CHANNEL, text=notify_text)
 
-            except Exception as e:
-                print(f"  → 処理失敗: {e}")
+                    # 元チャンネルにスレッド返信
+                    check_label2 = ":white_check_mark: スプシ登録済み" if status == "registered" else ":warning: スプシ未登録（要確認）"
+                    slack.chat_postMessage(
+                        channel=WEBINAR_CHANNEL_ID,
+                        text=f"{SLACK_MENTION}\n【スプシ照合】 {check_label2}",
+                        thread_ts=msg["タイムスタンプ"],
+                    )
+                    try:
+                        slack.reactions_add(channel=WEBINAR_CHANNEL_ID, timestamp=msg["タイムスタンプ"], name="ballot_box_with_check")
+                    except SlackApiError as re:
+                        if re.response.get("error") != "already_reacted":
+                            print(f"  → リアクション失敗: {re.response.get('error')}")
+                    print(f"  → 【見込み】ウェビナー通知投稿完了")
 
-        save_last_timestamp(fetch_ts)
+                except Exception as e:
+                    print(f"  → 処理失敗: {e}")
+
+        save_last_timestamp(webinar_fetch_ts, LAST_TS_FILE_WEBINAR)
         print("完了！")
 
     except SlackApiError as e:
         code = e.response.get("error", "不明")
-        print(f"Slack APIエラー: {code}")
+        print(f"Slack APIエラー ({WEBINAR_CHANNEL_ID}): {code}")
         if code == "not_in_channel":
-            print("→ Botをチャンネルに招待してください（Slackで /invite @kuroe2）")
+            print("→ Botをウェビナーチャンネルに招待してください（Slackで /invite @kuroe2）")
 
 
 if __name__ == "__main__":
