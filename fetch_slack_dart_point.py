@@ -40,6 +40,12 @@ DART_TEXT       = "🎯"  # 岡さんがコメントに書くダーツ絵文字
 
 DART_PAGE_URL = "https://kuroe-afk.github.io/slack-reporter/dart.html"
 
+# ダーツシステム終了日（この日の翌日以降はポイント・ルーレット処理を停止）
+DART_END_DATE = datetime.date(2026, 12, 31)
+
+def is_dart_active():
+    return datetime.date.today() <= DART_END_DATE
+
 # 【アポ】自動🎯返信：2ポイントチャンネル
 APO_DOUBLE_CHANNELS = {
     "C0BDP8Y3N1K",  # sangosama-ai経営技研
@@ -759,8 +765,10 @@ def fetch_roulette_requests(client, processed_keys):
 
 # ── 【アポ】自動🎯返信 ───────────────────────────
 
-def fetch_and_reply_apo(client, nahooka_client, processed_keys, after_ts, ws_proc):
-    """【アポ で始まる投稿を検知してnahooかが🎯返信する
+def fetch_and_reply_apo(client, nahooka_client, processed_keys, after_ts, ws_proc, dart_active=True):
+    """【アポ で始まる投稿を検知してnahookaが返信する
+    dart_active=True  → 🎯絵文字あり・ポイント付与あり
+    dart_active=False → 「ありがとうございます。」のみ・ポイント付与なし
     返信直後にスプシへキーを保存することで並走実行による二重投稿を防ぐ
     戻り値: [{"key": ..., "sender": ..., "dart_count": ...}, ...]
     """
@@ -789,17 +797,16 @@ def fetch_and_reply_apo(client, nahooka_client, processed_keys, after_ts, ws_pro
             key = f"apo_{ch}_{ts}"
             if key in processed_keys:
                 continue
-            # スレッドに🎯を含む返信がすでにあるか確認（user/bot_id両方対応）
+            # スレッドにbotの返信がすでにあるか確認
             try:
                 rep = nahooka_client.conversations_replies(channel=ch, ts=ts, limit=50)
                 already_replied = any(
-                    DART_TEXT in r.get("text", "")
+                    "ありがとうございます" in r.get("text", "")
                     for r in rep.get("messages", [])
                     if r.get("ts") != ts
                 )
                 if already_replied:
                     print(f"  → 【アポ】返信済みのためスキップ: {ch}")
-                    # スプシにも記録して次回以降スキップ
                     if key not in processed_keys:
                         add_processed_keys(ws_proc, [key])
                         processed_keys.add(key)
@@ -807,8 +814,11 @@ def fetch_and_reply_apo(client, nahooka_client, processed_keys, after_ts, ws_pro
             except SlackApiError:
                 pass
             dart_count = 2 if ch in APO_DOUBLE_CHANNELS else 1
-            darts      = DART_TEXT * dart_count
-            reply_text = f"<@{sender}> ありがとうございます{darts}"
+            if dart_active:
+                darts      = DART_TEXT * dart_count
+                reply_text = f"<@{sender}> ありがとうございます{darts}"
+            else:
+                reply_text = f"<@{sender}> ありがとうございます。"
             try:
                 nahooka_client.chat_postMessage(
                     channel=ch,
@@ -876,57 +886,63 @@ def main():
         return
     processed_keys = load_processed_keys(ws_proc)
 
-    new_keys = []
+    new_keys   = []
+    dart_on    = is_dart_active()
 
-    # ── 岡さんの🎯返信コメント処理 ──
-    print("岡さんの🎯返信コメントを確認中...")
-    oka_replies = fetch_oka_dart_replies(client, processed_keys, last_ts)
-    print(f"  → {len(oka_replies)} 件（未処理）")
-    for r in oka_replies:
-        process_point(client, nahooka_client, ss, r["from_user"], r["to_user"], is_official=True)
-        new_keys.append(r["key"])
+    if dart_on:
+        # ── 岡さんの🎯返信コメント処理 ──
+        print("岡さんの🎯返信コメントを確認中...")
+        oka_replies = fetch_oka_dart_replies(client, processed_keys, last_ts)
+        print(f"  → {len(oka_replies)} 件（未処理）")
+        for r in oka_replies:
+            process_point(client, nahooka_client, ss, r["from_user"], r["to_user"], is_official=True)
+            new_keys.append(r["key"])
 
-    # ── スタッフ間🎯メンション贈与処理 ──
-    print("スタッフ間の🎯メンション贈与を確認中...")
-    staff_gifts = fetch_staff_dart_mentions(client, processed_keys, last_ts)
-    print(f"  → {len(staff_gifts)} 件（未処理）")
-    for r in staff_gifts:
-        process_point(client, nahooka_client, ss, r["from_user"], r["to_user"], is_official=False)
-        new_keys.append(r["key"])
+        # ── スタッフ間🎯メンション贈与処理 ──
+        print("スタッフ間の🎯メンション贈与を確認中...")
+        staff_gifts = fetch_staff_dart_mentions(client, processed_keys, last_ts)
+        print(f"  → {len(staff_gifts)} 件（未処理）")
+        for r in staff_gifts:
+            process_point(client, nahooka_client, ss, r["from_user"], r["to_user"], is_official=False)
+            new_keys.append(r["key"])
+    else:
+        print("ダーツシステム停止中（12月末終了）：ポイント処理をスキップ")
 
-    # ── 【アポ】自動🎯返信 + ポイント付与 ──
+    # ── 【アポ】自動返信（ダーツ終了後は絵文字なし・ポイントなし） ──
     print("【アポ】投稿を確認中...")
-    apo_results = fetch_and_reply_apo(client, nahooka_client, processed_keys, last_ts, ws_proc)
-    for r in apo_results:
-        for _ in range(r["dart_count"]):
-            process_point(client, nahooka_client, ss, OKA_USER_ID, r["sender"], is_official=True)
-        # キーは fetch_and_reply_apo 内で即時保存済みのため new_keys には追加しない
+    apo_results = fetch_and_reply_apo(client, nahooka_client, processed_keys, last_ts, ws_proc, dart_active=dart_on)
+    if dart_on:
+        for r in apo_results:
+            for _ in range(r["dart_count"]):
+                process_point(client, nahooka_client, ss, OKA_USER_ID, r["sender"], is_official=True)
 
     # ── 処理済みキーを保存 ──
     if new_keys:
         add_processed_keys(ws_proc, new_keys)
 
-    # ── 手動ダーツ処理 ──
-    print("手動ダーツ依頼を確認中...")
-    process_manual_darts(client, nahooka_client, ss)
+    if dart_on:
+        # ── 手動ダーツ処理 ──
+        print("手動ダーツ依頼を確認中...")
+        process_manual_darts(client, nahooka_client, ss)
 
-    # ── 【ダース件数】残ポイント照会 ──
-    print("【ダース件数】照会を確認中...")
-    inquiry_keys = fetch_dart_point_inquiry(client, nahooka_client, ss, processed_keys)
-    if inquiry_keys:
-        add_processed_keys(ws_proc, inquiry_keys)
+        # ── 【ダース件数】残ポイント照会 ──
+        print("【ダース件数】照会を確認中...")
+        inquiry_keys = fetch_dart_point_inquiry(client, nahooka_client, ss, processed_keys)
+        if inquiry_keys:
+            add_processed_keys(ws_proc, inquiry_keys)
 
-    # ── ルーレット処理 ──
-    print("【ルーレット】依頼を確認中...")
-    roulette_reqs = fetch_roulette_requests(client, processed_keys)
-    print(f"  → {len(roulette_reqs)} 件")
-    roulette_keys = []
-    for req in roulette_reqs:
-        if req["user_id"]:
-            process_roulette(client, nahooka_client, ss, req["user_id"], req["thread_ts"])
-            roulette_keys.append(req["key"])
-    if roulette_keys:
-        add_processed_keys(ws_proc, roulette_keys)
+    if dart_on:
+        # ── ルーレット処理 ──
+        print("【ルーレット】依頼を確認中...")
+        roulette_reqs = fetch_roulette_requests(client, processed_keys)
+        print(f"  → {len(roulette_reqs)} 件")
+        roulette_keys = []
+        for req in roulette_reqs:
+            if req["user_id"]:
+                process_roulette(client, nahooka_client, ss, req["user_id"], req["thread_ts"])
+                roulette_keys.append(req["key"])
+        if roulette_keys:
+            add_processed_keys(ws_proc, roulette_keys)
 
     save_last_ts(fetch_ts)
     print("完了！")
