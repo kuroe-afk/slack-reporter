@@ -219,17 +219,28 @@ def add_processed_keys(ws, keys):
         ws.append_rows([[k] for k in keys], value_input_option="USER_ENTERED")
 
 
+# 次回スピン時に当選確率を最大（0.92）に固定する優先ユーザー
+PRIORITY_WIN_USERS = {
+    "U04SY8D55UN",  # 向井有美子
+    "U0BFU6RU326",  # 藤田勢津子
+    "U06M1SXSJBY",  # 野田美希
+}
+
 # ── 確率計算 ────────────────────────────────────
 
-def calc_win_prob(remaining_winners, total_spins, last_spin_month, last_win_month):
+def calc_win_prob(remaining_winners, total_spins, last_spin_month, last_win_month, user_id=""):
     """
     先月ハズレ優先の当選確率を計算する
+    - 優先ユーザー（PRIORITY_WIN_USERS）→ 0.92（最大）に固定
     - 先月スピンしてハズレた人 → x1.45（確率UP）
     - 先月当選した人         → x0.55（確率DOWN）
     - それ以外              → x1.0（通常）
     """
     if remaining_winners <= 0:
         return 0.0
+
+    if user_id in PRIORITY_WIN_USERS:
+        return 0.92
 
     remaining_spins = max(EXPECTED_SPINS - total_spins, 1)
     base_prob       = remaining_winners / remaining_spins
@@ -400,7 +411,7 @@ def process_roulette(client, nahooka_client, ss, user_id, thread_ts):
     lm = last_month()
     last_spin_month = lm if any(s == lm for s in spin_slots) else ""
     remaining = effective_max - winners
-    win_prob  = calc_win_prob(remaining, spins, last_spin_month, lwin)
+    win_prob  = calc_win_prob(remaining, spins, last_spin_month, lwin, user_id)
     won       = random.random() < win_prob
 
     # ── スピンスロットを更新（cmでない最初のスロットに記録） ──
