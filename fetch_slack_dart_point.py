@@ -470,9 +470,10 @@ def process_roulette(client, nahooka_client, ss, user_id, thread_ts):
     except SlackApiError as e:
         print(f"  → ルーレット結果投稿失敗: {e.response.get('error')}")
 
-    # 当選の場合は岡さんにDM通知
+    # 当選の場合は黒江さんにDM通知
+    KUROE_USER_ID = "U02KSNUSXAQ"
     if won:
-        send_dm(nahooka_client, OKA_USER_ID,
+        send_dm(nahooka_client, KUROE_USER_ID,
                 f"🎯 *ルーレット当選のお知らせ*\n"
                 f"{user_name} さんが {PRIZE_NAME} に当選しました！\n"
                 f"Amazonギフト券の送付をお願いします 🎁")
