@@ -356,16 +356,15 @@ def process_point(client, nahooka_client, ss, from_user_id, to_user_id, is_offic
 
     # ── DM通知 ──
     giver  = "岡さん" if is_official else from_name
-    next_threshold = ((new_pts // POINTS_TO_SPIN) + 1) * POINTS_TO_SPIN
-    remain = next_threshold - new_pts
     dm = (
         f"🎯 *1ポイントGetしました！*\n"
         f"付与者：{giver}\n"
         f"ただいまの合計：★ *{new_pts}ポイント* 🌟\n\n"
     )
-    if new_pts % POINTS_TO_SPIN == 0:
-        dm += f"🎰 *{new_pts}ポイント達成！* ダーツチャンネルをご確認ください 🎉"
+    if new_pts >= POINTS_TO_SPIN:
+        dm += f"🎰 *ルーレットを回せます！* ダーツチャンネルをご確認ください 🎉"
     else:
+        remain = POINTS_TO_SPIN - new_pts
         dm += f"次のルーレットまであと *{remain}ポイント* です 💪"
     send_dm(nahooka_client, to_user_id, dm)
 
