@@ -732,14 +732,15 @@ def fetch_roulette_requests(client, processed_keys):
     """
     requests = []
     try:
-        oldest_90d = datetime.datetime.now(tz=ZoneInfo("Asia/Tokyo")) - datetime.timedelta(days=90)
+        oldest = datetime.datetime.now(tz=ZoneInfo("Asia/Tokyo")) - datetime.timedelta(days=7)
         res  = client.conversations_history(
-            channel=DART_CHANNEL, limit=200, oldest=str(oldest_90d.timestamp()))
+            channel=DART_CHANNEL, limit=200, oldest=str(oldest.timestamp()))
         msgs = res.get("messages", [])
         for msg in msgs:
             parent_ts = msg.get("ts", "")
             if int(msg.get("reply_count", 0)) == 0:
                 continue
+            time.sleep(1)  # レートリミット対策
             rep = client.conversations_replies(channel=DART_CHANNEL, ts=parent_ts)
             for reply in rep.get("messages", []):
                 if reply.get("ts") == parent_ts:
