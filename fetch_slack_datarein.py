@@ -15,6 +15,7 @@ from email.mime.multipart import MIMEMultipart
 from dotenv import load_dotenv
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from sheet_date import same_day
 import gspread
 from google.oauth2.service_account import Credentials
 from google.oauth2.credentials import Credentials as OAuthCredentials
@@ -408,7 +409,8 @@ def main():
 
             try:
                 if "【資料" in text:
-                    records = shiryo_records_sec if is_security else shiryo_records
+                    records = same_day(shiryo_records_sec if is_security else shiryo_records,
+                                       ss_sec if is_security else ss, msg["タイムスタンプ"]) if (is_security and shiryo_records_sec) or (not is_security and shiryo_records) else []
                     match   = check_in_sheet(records, text)
                     status  = "registered" if match else "unregistered"
 

@@ -10,6 +10,7 @@ from email.utils import formataddr
 
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from sheet_date import filter_by_date
 import gspread
 from google.oauth2.service_account import Credentials
 
@@ -52,16 +53,19 @@ BODY = """\
 ----------------------------------------------------------------------"""
 
 
-def load_companies():
+def load_rows():
     creds = Credentials.from_service_account_file(
         CREDENTIALS_FILE, scopes=["https://www.googleapis.com/auth/spreadsheets.readonly"])
-    rows = gspread.authorize(creds).open_by_key(SPREADSHEET_ID).worksheet("資料送付").get_all_values()
-    return [normalize(r[COL_COMPANY]) for r in rows[1:] if len(r) > COL_COMPANY and r[COL_COMPANY].strip()]
+    return gspread.authorize(creds).open_by_key(SPREADSHEET_ID).worksheet("資料送付").get_all_values()
 
 
-def is_registered(companies, company):
+def is_registered(rows, company, post_ts):
+    """投稿日と同じ入力日の行に企業名があるか"""
+    records = [{"会社名": r[COL_COMPANY]} for r in rows if len(r) > COL_COMPANY and r[COL_COMPANY].strip()]
     name = normalize(company)
-    return bool(name) and any(name in c or c in name for c in companies)
+    return bool(name) and any(
+        name in c or c in name
+        for c in (normalize(r["会社名"]) for r in filter_by_date(records, rows, post_ts)))
 
 
 def create_draft(company, person, to):
@@ -85,7 +89,7 @@ def fetch_targets(client):
     ]
 
 
-def process(client, msg, companies):
+def process(client, msg, rows):
     text    = msg["text"]
     company = extract_field(text, ["企業名", "会社名", "社名"])
     person  = extract_field(text, ["氏名", "担当者名", "担当者"])
@@ -101,7 +105,7 @@ def process(client, msg, companies):
             print(f"  → 下書き作成失敗: {e}")
             draft_label = ":x: 下書き作成失敗"
 
-    status = (":white_check_mark: スプシ登録済み" if is_registered(companies, company)
+    status = (":white_check_mark: スプシ登録済み" if is_registered(rows, company, msg["ts"])
               else ":warning: スプシ未登録（要確認）")
     ts = msg["ts"]
     client.chat_postMessage(
@@ -118,9 +122,9 @@ def main():
         print(f"  → 未処理の【資料依頼】: {len(targets)} 件")
         if not targets:
             return
-        companies = load_companies()
+        rows = load_rows()
         for msg in targets:
-            process(client, msg, companies)
+            process(client, msg, rows)
     except SlackApiError as e:
         print(f"Slack APIエラー: {e.response.get('error')}")
 

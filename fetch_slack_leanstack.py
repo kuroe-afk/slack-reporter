@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from sheet_date import same_day
 import gspread
 from google.oauth2.service_account import Credentials
 
@@ -278,7 +279,7 @@ def main():
             elif "【見込み" in text:
                 match = check_in_sheet(mikomi_records, text)
             elif "【資料" in text:
-                match = check_in_sheet(shiryo_records, text)
+                match = check_in_sheet(same_day(shiryo_records, ss, msg["タイムスタンプ"]), text)
             else:
                 match = None
 

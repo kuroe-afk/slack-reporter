@@ -15,6 +15,7 @@ from email.mime.multipart import MIMEMultipart
 from dotenv import load_dotenv
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from sheet_date import same_day
 import gspread
 from google.oauth2.service_account import Credentials
 from google.oauth2.credentials import Credentials as OAuthCredentials
@@ -339,7 +340,7 @@ def main():
 
                 try:
                     if "【資料" in text:
-                        match  = check_in_sheet(shiryo_records, text)
+                        match  = check_in_sheet(same_day(shiryo_records, ss, msg["タイムスタンプ"]), text)
                         status = "registered" if match else "unregistered"
                         company    = extract_field(text, ["企業名", "会社名", "社名"]) or "（会社名）"
                         raw_person = extract_field(text, ["氏名", "担当者名", "担当者"])

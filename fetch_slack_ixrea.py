@@ -13,6 +13,7 @@ from email.mime.multipart import MIMEMultipart
 from dotenv import load_dotenv
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from sheet_date import same_day
 import gspread
 from google.oauth2.service_account import Credentials
 from google.oauth2.credentials import Credentials as OAuthCredentials
@@ -304,7 +305,7 @@ def main():
                     body_text = clean_slack_text(text[text.find("【アポ"):].strip())
                     create_draft(gmail, SUBJECT_APO, BODY_APO.format(body=body_text))
                 elif "【資料" in text:
-                    sheet_rec = check_in_sheet(shiryo_records, text)
+                    sheet_rec = check_in_sheet(same_day(shiryo_records, ss, msg["タイムスタンプ"]), text)
                     body_text = clean_slack_text(text[text.find("【資料"):].strip())
                     create_draft(gmail, SUBJECT_SHIRYO, BODY_SHIRYO.format(body=body_text))
                 elif "【見込み" in text:

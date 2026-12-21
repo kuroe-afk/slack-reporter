@@ -12,6 +12,7 @@ from email.mime.multipart import MIMEMultipart
 from dotenv import load_dotenv
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from sheet_date import same_day
 import gspread
 from google.oauth2.service_account import Credentials
 from google.oauth2.credentials import Credentials as OAuthCredentials
@@ -462,7 +463,7 @@ def main():
             elif "【見込み" in text:
                 sheet_rec = check_in_sheet(mikomi_records, text)
             elif "【資料依頼" in text:
-                sheet_rec = check_in_sheet(shiryo_records, text)
+                sheet_rec = check_in_sheet(same_day(shiryo_records, ss, msg["タイムスタンプ"]), text)
             else:
                 sheet_rec = None
 
