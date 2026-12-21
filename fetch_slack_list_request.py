@@ -12,6 +12,7 @@ G: 【CSV確認依頼】がスレッド返信にあればTrue
 
 import os
 import re
+import time
 import datetime
 from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
@@ -235,20 +236,30 @@ def needs_reminder(tab, row):
 SKIP_KEYWORDS = ["【期限なし】", "【保留】", "【作業終了】"]
 
 def already_reminded(client, ts):
-    """スレッドにリマインド済み・期限なし・保留があればリマインド不要とみなす"""
-    try:
-        res = client.conversations_replies(channel=SLACK_CHANNEL_ID, ts=ts)
-        for msg in res.get("messages", []):
-            text = msg.get("text", "")
-            if REMINDER_KEYWORD in text:
-                print(f"  → リマインド済みのためスキップ: ts={ts}")
+    """リマインド済み・除外キーワード・✔️リアクションがあればリマインド不要とみなす"""
+    for attempt in range(3):
+        try:
+            res = client.conversations_replies(channel=SLACK_CHANNEL_ID, ts=ts, limit=200)
+            break
+        except SlackApiError as e:
+            print(f"  → スレッド取得失敗（already_reminded）: ts={ts} / {e.response.get('error')}")
+            if e.response.get("error") != "ratelimited" or attempt == 2:
+                # 確認できないときは送らない（次回の実行で再判定）
                 return True
-            for kw in SKIP_KEYWORDS:
-                if kw in text:
-                    print(f"  → {kw} があるためリマインドスキップ: ts={ts}")
-                    return True
-    except SlackApiError as e:
-        print(f"  → スレッド取得失敗（already_reminded）: ts={ts} / {e.response.get('error')}")
+            time.sleep(int(e.response.headers.get("Retry-After", 30)))
+
+    for msg in res.get("messages", []):
+        text = msg.get("text", "")
+        if REMINDER_KEYWORD in text:
+            print(f"  → リマインド済みのためスキップ: ts={ts}")
+            return True
+        for kw in SKIP_KEYWORDS:
+            if kw in text:
+                print(f"  → {kw} があるためリマインドスキップ: ts={ts}")
+                return True
+        if any(r.get("name") == "heavy_check_mark" for r in msg.get("reactions", [])):
+            print(f"  → ✔️リアクションがあるためリマインドスキップ: ts={ts}")
+            return True
     return False
 
 
