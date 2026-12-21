@@ -155,6 +155,12 @@ def load_sheet(ss, sheet_name, company_col, person_col, email_col):
         rows = ss.worksheet(sheet_name).get_all_values()
     except Exception:
         return []
+    # 本体とセキュリティ用で列の並びが違うため、見出しがあれば優先する
+    header = rows[1] if len(rows) > 1 else []
+    if "氏名" in header:
+        person_col = header.index("氏名")
+    if "e-mail" in header:
+        email_col = header.index("e-mail")
     records = []
     for row in rows[2:]:
         records.append({
