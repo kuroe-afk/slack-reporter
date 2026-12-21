@@ -33,7 +33,9 @@ def filter_by_date(records, rows, post_ts):
                     if len(row) > column and _is_same_day(row[column], day)
                     for cell in row
                 }
-                return [r for r in records if _normalize(r["会社名"]) in cells]
+                # 処理によって企業名のキーが「会社名」「企業名」に分かれている
+                return [r for r in records
+                        if _normalize(r.get("会社名") or r.get("企業名") or "") in cells and (r.get("会社名") or r.get("企業名"))]
     print("  → 架電日の列が見つからないため、日付は照合しません")
     return records
 
