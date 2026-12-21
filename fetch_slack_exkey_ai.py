@@ -223,40 +223,15 @@ def fetch_messages(client, channel_id=SLACK_CHANNEL_ID, ts_file=LAST_TS_FILE):
     return messages, fetch_ts
 
 
-def is_completed(client, channel_id, msg, bot_user_id):
-    """投稿が完了済みかどうか判定する。
-    - botが ballot_box_with_check を付けている
-    - 投稿自体に heavy_check_mark リアクションがある
-    - スレッド返信に「【作業終了】」が含まれる
-    """
-    reactions = msg.get("reactions", [])
-    reaction_names = [r.get("name", "") for r in reactions]
-    if any(bot_user_id in r.get("users", []) for r in reactions):
-        return True
-    if "heavy_check_mark" in reaction_names:
-        return True
-    # スレッド返信を確認
-    ts = msg.get("ts", "")
-    reply_count = msg.get("reply_count", 0)
-    if reply_count and ts:
-        try:
-            replies = client.conversations_replies(channel=channel_id, ts=ts, limit=50)
-            for reply in replies.get("messages", [])[1:]:  # 先頭は親投稿
-                if "【作業終了】" in reply.get("text", ""):
-                    return True
-        except SlackApiError:
-            pass
-    return False
-
-
-def filter_messages(client, messages, bot_user_id, channel_id=SLACK_CHANNEL_ID):
+def filter_messages(messages, bot_user_id):
     filtered = []
     for msg in messages:
         text    = msg.get("text", "")
         matched = [kw for kw in KEYWORDS if kw in text]
         if not matched:
             continue
-        if is_completed(client, channel_id, msg, bot_user_id):
+        reactions = msg.get("reactions", [])
+        if any(bot_user_id in r.get("users", []) for r in reactions):
             continue
         filtered.append({
             "投稿日時":           datetime.datetime.fromtimestamp(
@@ -353,7 +328,7 @@ def main():
     print(f"Slackチャンネル {SLACK_CHANNEL_ID} から取得中...")
     try:
         messages, fetch_ts = fetch_messages(slack, SLACK_CHANNEL_ID, LAST_TS_FILE)
-        filtered           = filter_messages(slack, messages, bot_user_id, SLACK_CHANNEL_ID)
+        filtered           = filter_messages(messages, bot_user_id)
 
         if not filtered:
             print("新着の対象投稿はありませんでした。")
@@ -434,7 +409,7 @@ def main():
             }
             for msg in webinar_messages
             if "【見込み" in msg.get("text", "")
-            and not is_completed(slack, WEBINAR_CHANNEL_ID, msg, bot_user_id)
+            and not any(bot_user_id in r.get("users", []) for r in msg.get("reactions", []))
         ]
         print(f"  → キーワード一致: {len(webinar_filtered)} 件")
 
