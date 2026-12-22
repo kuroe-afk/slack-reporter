@@ -6,6 +6,7 @@ import time
 import gspread
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
+from slack_sdk.http_retry.builtin_handlers import RateLimitErrorRetryHandler
 
 NOTIFY_CHANNEL   = "C0BC7SYFP36"  # クライアント報告用--下書き--
 SERVICE_ACCOUNT  = "slack-reporter@seraphic-gate-499308-a4.iam.gserviceaccount.com"
@@ -31,6 +32,7 @@ def notify_sheet_error(name, error, role="閲覧者"):
     if not reason or not token:
         return
     client = WebClient(token=token)
+    client.retry_handlers.append(RateLimitErrorRetryHandler(max_retry_count=2))
     marker = f"【スプシ接続エラー：{name}】"
     try:
         recent = client.conversations_history(
@@ -38,8 +40,11 @@ def notify_sheet_error(name, error, role="閲覧者"):
             oldest=str(time.time() - REPEAT_HOURS * 3600)).get("messages", [])
         if any(marker in m.get("text", "") for m in recent):
             return
-    except SlackApiError:
-        pass  # 履歴を読めなくても通知は優先する
+    except SlackApiError as e:
+        # 確認できないまま送ると何度も通知してしまうので、次回の実行にまわす
+        print(f"  → 通知済みかを確認できません: {e.response.get('error')}")
+        if e.response.get("error") == "ratelimited":
+            return
     text = (
         f"{os.getenv('SLACK_MENTION', '')}\n"
         f":warning: {marker}\n"
