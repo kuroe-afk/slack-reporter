@@ -39,7 +39,8 @@ REPORT_CHANNEL = "C0BC7SYFP36"  # クライアント報告用--下書き--
 STATE_FILE = "last_timestamp_transcribe.txt"  # この名前のファイルは定期実行が保存してくれる
 # この語を含むシート上の案件名のうち、架電日が最も新しいものを使う（該当がなければチャンネル名）
 PROJECT_KEYWORDS = {"サムライズさま": "サムライズ", "datarein": "DATAREIN",
-                    "migaru-テラミル": "テラミル", "sangosama-clinks": "CLINKS"}
+                    "migaru-テラミル": "テラミル", "sangosama-clinks": "CLINKS",
+                    "tasukaru-shinnki": "Tasukaru運用シート"}
 # Slackの表示名に苗字と名前の区切りがない人
 SURNAMES = ("野田", "内海", "松野", "羽成", "遠藤", "山田", "津田", "鷲尾", "藤田", "向井", "野村", "山内")
 TRIGGER = re.compile(r"【\s*(アポ(?!見込)|資料(?:送付|依頼|】))")
