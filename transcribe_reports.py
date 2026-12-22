@@ -2,7 +2,7 @@
 botが参加している全チャンネルの【アポ】【資料】投稿を、一覧スプレッドシートへ転記する。
 
 他の処理は「botのリアクション＝処理済み」と判定するため、ここではリアクションを付けない。
-同じ日に同じ企業（または同じ電話番号）が入力済みなら、案件名が違っても入力しない。
+同じ内容が入力済みなら入力しない（判定は judge を参照）。
 入力しなかったもの・迷うものは、クライアント報告用--下書き--へ報告する。
 報告を繰り返さないように、処理した投稿は STATE_FILE に記録する。
 """
@@ -37,7 +37,6 @@ WRITE_FROM_HOUR = 19  # その日の分は19時以降の実行でまとめて記
 EXCLUDE_CHANNELS = {"C0BC7SYFP36"}
 REPORT_CHANNEL = "C0BC7SYFP36"  # クライアント報告用--下書き--
 STATE_FILE = "last_timestamp_transcribe.txt"  # この名前のファイルは定期実行が保存してくれる
-RECENT_DAYS = 30  # この日数以内に同じ企業があれば、入力したうえで確認をお願いする
 # シート上の案件名（未登録のチャンネルはチャンネル名のまま入れる）
 PROJECT_NAMES = {"サムライズさま": "2026年サムライズ様"}
 # Slackの表示名に苗字と名前の区切りがない人
@@ -136,27 +135,48 @@ def to_date(value):
         return None
 
 
+def emails(value):
+    return set(re.findall(r"[\w.+\-]+@[\w\-]+(?:\.[\w\-]+)+", value.lower()))
+
+
 def judge(item, records):
-    """(入力するか, 報告する理由) を返す"""
+    """(入力するか, 報告する理由) を返す
+
+    入力しない: 同じ日の重複、または日付が違っても案件・企業・ステータス・連絡先が同じもの
+    迷うもの  : 入力したうえで理由を報告する
+    """
     day = to_date(item["date"])
-    name, numbers = norm_company(item["company"]), phones(item.get("all_phones") or item["phone"])
+    name = norm_company(item["company"])
+    numbers, mails = phones(item.get("all_phones") or item["phone"]), emails(item["email"])
+
+    def same_contact(r):
+        return bool(numbers & r["phones"] or mails & r["emails"])
+
+    def when(r):
+        return f"{r['date']:%Y/%m/%d}" if r["date"] else "日付なし"
+
     same_name = [r for r in records if r["name"] == name]
     for r in same_name:
-        if r["date"] == day and r["status"] == item["status"]:
+        if r["status"] == item["status"] and r["date"] == day:
             return False, f"同じ日に入力済みのため入力していません（{r['project']}）"
+    for r in same_name:
+        if r["status"] == item["status"] and r["project"] == item["project"] and same_contact(r):
+            return False, f"{when(r)}に同じ内容が入力済みのため入力していません"
     for r in records:
         if r["date"] == day and r["status"] == item["status"] and numbers & r["phones"]:
             return False, f"同じ日に同じ電話番号が入力済みのため入力していません（シート上は「{r['company']}」）"
-    recent = [r for r in same_name if r["date"] and 0 <= (day - r["date"]).days <= RECENT_DAYS]
-    if recent:
-        r = recent[-1]
-        return True, f"入力しましたが、{r['date']:%m/%d}にも同じ企業があります（{r['project']}・{r['status']}）"
+
+    similar = same_name or [r for r in records if same_contact(r)]
+    if similar:
+        r = max(similar, key=lambda r: r["date"] or datetime.date.min)
+        what = "同じ企業" if same_name else f"同じ連絡先（シート上は「{r['company']}」）"
+        return True, f"入力しましたが、{what}が{when(r)}にもあります（{r['project']}・{r['status']}）"
     return True, ""
 
 
-def record(project, company, phone, date, status):
+def record(project, company, phone, email, date, status):
     return {"project": project, "company": company, "name": norm_company(company),
-            "phones": phones(phone), "date": to_date(date), "status": status}
+            "phones": phones(phone), "emails": emails(email), "date": to_date(date), "status": status}
 
 
 def load_state():
@@ -228,7 +248,7 @@ def open_sheet():
 
 def plan(items, existing):
     """追記する行と、報告する内容を組み立てる"""
-    records = [record(r[1], r[3], r[4], r[9], r[2]) for r in existing[1:] if len(r) > 9]
+    records = [record(r[1], r[3], r[4], r[5], r[9], r[2]) for r in existing[1:] if len(r) > 9]
     number = max((int(r[0]) for r in existing[1:] if r and r[0].isdigit()), default=0)
     new_rows, notes = [], []
     for i in items:
@@ -240,7 +260,7 @@ def plan(items, existing):
             notes.append((i, reason))
         if not write:
             continue
-        records.append(record(i["project"], i["company"], i["phone"], i["date"], i["status"]))
+        records.append(record(i["project"], i["company"], i["phone"], i["email"], i["date"], i["status"]))
         number += 1
         new_rows.append([
             number, as_text(i["project"]), i["status"], as_text(i["company"]), as_text(i["phone"]),
