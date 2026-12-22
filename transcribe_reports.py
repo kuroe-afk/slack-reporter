@@ -257,7 +257,6 @@ def project_name(channel, records):
 def plan(items, existing):
     """追記する行と、報告する内容を組み立てる"""
     records = [record(r[1], r[3], r[4], r[5], r[9], r[2]) for r in existing[1:] if len(r) > 9]
-    number = max((int(r[0]) for r in existing[1:] if r and r[0].isdigit()), default=0)
     items = [{**i, "project": project_name(i["project"], records)} for i in items]
     new_rows, notes = [], []
     for i in items:
@@ -270,9 +269,9 @@ def plan(items, existing):
         if not write:
             continue
         records.append(record(i["project"], i["company"], i["phone"], i["email"], i["date"], i["status"]))
-        number += 1
         new_rows.append([
-            number, as_text(i["project"]), i["status"], as_text(i["company"]), as_text(i["phone"]),
+            None,  # A列のNo.はシート側で自動で入るので書き込まない
+            as_text(i["project"]), i["status"], as_text(i["company"]), as_text(i["phone"]),
             as_text(i["email"]), as_text(i["hp"]), as_text(i["person"]), as_text(i["department"]),
             i["date"], as_text(i["poster"]), as_text(i["memo"]),
         ])
