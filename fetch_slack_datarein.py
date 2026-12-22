@@ -95,9 +95,18 @@ https://x.gd/iYRc7
 メールアドレス：datarein@tasukaru39.com
 --------------------------------------------------------------------------------"""
 
+# 2027年1月以降は宛名に Hiroto 様を追加する
+ADD_HIROTO_FROM = datetime.date(2027, 1, 1)
+
+
+def mention_line():
+    today = datetime.datetime.now(tz=ZoneInfo("Asia/Tokyo")).date()
+    return "@鈴木健斗 様\u3000@Hiroto 様" if today >= ADD_HIROTO_FROM else "@鈴木健斗 様"
+
+
 # ── アポ・見込み用Slack通知テンプレート ──
 TEMPLATE_APO = (
-    "@鈴木健斗 様\n\n"
+    "{mention}\n\n"
     "お世話になっております。\n"
     "下記、アポイント獲得の報告でございます。\n"
     "恐れ入りますが、ご対応のほどよろしくお願いいたします。\n\n"
@@ -105,7 +114,7 @@ TEMPLATE_APO = (
 )
 
 TEMPLATE_MIKOMI = (
-    "@鈴木健斗 様\n\n"
+    "{mention}\n\n"
     "お世話になっております。\n"
     "下記、アポイント見込みのご報告でございます。\n"
     "恐れ入りますが、ご対応のほどよろしくお願いいたします。\n\n"
@@ -332,7 +341,7 @@ def post_shiryo_to_notify(client, msg, poster_name, hojin_body, sheet_status, is
         f"*【スプシ照合】* {check_label}\n"
         f"元スレッド：{permalink}\n"
         f"{'─' * 40}\n"
-        f"@鈴木健斗 様\n"
+        f"{mention_line()}\n"
         f"お世話になっております。\n"
         f"下記、資料送付をさせていただきましたのでご報告させていただきます。\n"
         f"よろしくお願いいたします。\n\n"
@@ -451,7 +460,7 @@ def main():
                     match   = check_in_sheet(records, text)
                     status  = "registered" if match else "unregistered"
                     body = clean_slack_text(extract_body(text, "【アポ"))
-                    draft_text = TEMPLATE_APO.format(body=body)
+                    draft_text = TEMPLATE_APO.format(mention=mention_line(), body=body)
                     post_to_slack(slack, msg, status, poster_name, draft_text)
                     print(f"  → 【アポ】Slack下書き投稿")
 
@@ -460,7 +469,7 @@ def main():
                     match   = check_in_sheet(records, text)
                     status  = "registered" if match else "unregistered"
                     body = clean_slack_text(extract_body(text, "【見込み"))
-                    draft_text = TEMPLATE_MIKOMI.format(body=body)
+                    draft_text = TEMPLATE_MIKOMI.format(mention=mention_line(), body=body)
                     post_to_slack(slack, msg, status, poster_name, draft_text)
                     print(f"  → 【見込み】Slack下書き投稿")
 
