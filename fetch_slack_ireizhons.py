@@ -12,6 +12,7 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from sheet_date import same_day
 import gspread
+from sheet_alert import notify_sheet_error
 from google.oauth2.service_account import Credentials
 
 load_dotenv()
@@ -289,6 +290,7 @@ def main():
     except Exception as e:
         import traceback
         print(f"スプレッドシート読み込みエラー: {e!r}")
+        notify_sheet_error('IREIZHONS', e)
         traceback.print_exc()
         return
 

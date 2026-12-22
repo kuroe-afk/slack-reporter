@@ -12,6 +12,7 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from sheet_date import same_day
 import gspread
+from sheet_alert import notify_sheet_error
 from google.oauth2.service_account import Credentials
 
 load_dotenv()
@@ -265,6 +266,7 @@ def main():
         print(f"  → アポ:{len(apo_records)}件 / 見込み:{len(mikomi_records)}件 / 資料:{len(shiryo_records)}件")
     except Exception as e:
         print(f"スプレッドシート読み込みエラー: {e}")
+        notify_sheet_error('TOSWORKS', e)
         return
 
     try:

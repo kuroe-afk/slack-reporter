@@ -13,6 +13,7 @@ from dotenv import load_dotenv
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 import gspread
+from sheet_alert import notify_sheet_error
 from google.oauth2.service_account import Credentials
 from google.oauth2.credentials import Credentials as OAuthCredentials
 from google.auth.transport.requests import Request
@@ -380,6 +381,7 @@ def main():
         print(f"  → アポ:{len(apo_records)}件")
     except Exception as e:
         print(f"スプレッドシートエラー: {e}")
+        notify_sheet_error('ACTY', e)
         return
 
     print("Gmailに接続中...")

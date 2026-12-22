@@ -19,6 +19,7 @@ from dotenv import load_dotenv
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 import gspread
+from sheet_alert import notify_sheet_error
 from google.oauth2.service_account import Credentials
 
 load_dotenv()
@@ -500,6 +501,7 @@ def main():
         ss = open_spreadsheet()
     except Exception as e:
         print(f"スプレッドシートエラー: {e}")
+        notify_sheet_error('リスト作成', e)
         return
 
     print("新着メッセージを処理中...")

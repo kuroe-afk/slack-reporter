@@ -12,6 +12,7 @@ from dotenv import load_dotenv
 from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 import gspread
+from sheet_alert import notify_sheet_error
 from google.oauth2.service_account import Credentials
 
 load_dotenv()
@@ -355,6 +356,7 @@ def main():
         print(f"  → 見込み企業シート: {len(mikomi_records)} 件")
     except Exception as e:
         print(f"スプレッドシート読み込みエラー: {e}")
+        notify_sheet_error(f"メイン（{os.getenv('SLACK_SOURCE_CHANNEL_NAME', '')}）", e)
         return
 
     # ── Slack取得・フィルタ ──

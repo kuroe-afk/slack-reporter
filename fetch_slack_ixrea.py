@@ -15,6 +15,7 @@ from slack_sdk import WebClient
 from slack_sdk.errors import SlackApiError
 from sheet_date import same_day
 import gspread
+from sheet_alert import notify_sheet_error
 from google.oauth2.service_account import Credentials
 from google.oauth2.credentials import Credentials as OAuthCredentials
 from google.auth.transport.requests import Request
@@ -272,6 +273,7 @@ def main():
         print(f"  → アポ:{len(apo_records)}件 / 資料:{len(shiryo_records)}件 / 見込み:{len(mikomi_records)}件")
     except Exception as e:
         print(f"スプレッドシートエラー: {e}")
+        notify_sheet_error('IXREA', e)
         return
 
     print("Gmailに接続中...")
