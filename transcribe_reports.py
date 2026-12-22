@@ -37,8 +37,9 @@ WRITE_FROM_HOUR = 19  # その日の分は19時以降の実行でまとめて記
 EXCLUDE_CHANNELS = {"C0BC7SYFP36"}
 REPORT_CHANNEL = "C0BC7SYFP36"  # クライアント報告用--下書き--
 STATE_FILE = "last_timestamp_transcribe.txt"  # この名前のファイルは定期実行が保存してくれる
-# シート上の案件名（未登録のチャンネルはチャンネル名のまま入れる）
-PROJECT_NAMES = {"サムライズさま": "2026年サムライズ様"}
+# この語を含むシート上の案件名のうち、架電日が最も新しいものを使う（該当がなければチャンネル名）
+PROJECT_KEYWORDS = {"サムライズさま": "サムライズ", "datarein": "DATAREIN",
+                    "migaru-テラミル": "テラミル", "sangosama-clinks": "CLINKS"}
 # Slackの表示名に苗字と名前の区切りがない人
 SURNAMES = ("野田", "内海", "松野", "羽成", "遠藤", "山田", "津田", "鷲尾", "藤田", "向井", "野村", "山内")
 TRIGGER = re.compile(r"【\s*(アポ(?!見込)|資料(?:送付|依頼|】))")
@@ -229,7 +230,7 @@ def collect(client, done=()):
                 except SlackApiError:
                     names[uid] = ""
             date = datetime.datetime.fromtimestamp(float(msg["ts"]), JST).strftime("%Y/%m/%d")
-            rows.append({**item, "project": PROJECT_NAMES.get(ch["name"], ch["name"]), "date": date,
+            rows.append({**item, "project": ch["name"], "date": date,
                          "poster": names[uid], "id": post_id,
                          "link": f"https://tasukaruhq.slack.com/archives/{ch['id']}/p{msg['ts'].replace('.', '')}"})
     return rows
@@ -246,10 +247,17 @@ def open_sheet():
     return gspread.authorize(creds).open_by_key(SPREADSHEET_ID).worksheet(SHEET_NAME)
 
 
+def project_name(channel, records):
+    keyword = PROJECT_KEYWORDS.get(channel)
+    matches = [r for r in records if keyword and keyword in r["project"] and r["date"]]
+    return max(matches, key=lambda r: r["date"])["project"] if matches else channel
+
+
 def plan(items, existing):
     """追記する行と、報告する内容を組み立てる"""
     records = [record(r[1], r[3], r[4], r[5], r[9], r[2]) for r in existing[1:] if len(r) > 9]
     number = max((int(r[0]) for r in existing[1:] if r and r[0].isdigit()), default=0)
+    items = [{**i, "project": project_name(i["project"], records)} for i in items]
     new_rows, notes = [], []
     for i in items:
         if not i["company"]:
@@ -302,7 +310,7 @@ def main():
             ws.append_rows(new_rows, value_input_option="USER_ENTERED", table_range="A1")
     except Exception as e:
         print(f"スプレッドシートエラー: {e!r}")
-        notify_sheet_error("アポ・資料の転記先", e)
+        notify_sheet_error("アポ・資料の転記先", e, role="編集者")
         return
     save_state(done + [i["id"] for i in items])
     print(f"  → 記帳: {len(new_rows)} 件 / 報告: {len(notes)} 件")

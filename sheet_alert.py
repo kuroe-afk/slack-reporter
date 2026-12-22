@@ -25,7 +25,7 @@ def _reason(error):
     return None
 
 
-def notify_sheet_error(name, error):
+def notify_sheet_error(name, error, role="閲覧者"):
     reason = _reason(error)
     token = os.getenv("SLACK_BOT_TOKEN")
     if not reason or not token:
@@ -45,7 +45,7 @@ def notify_sheet_error(name, error):
         f":warning: {marker}\n"
         f"スプレッドシートを開けないため、{name}の報告の自動処理ができていません。\n"
         f"原因：{reason}\n"
-        f"対応：スプレッドシートの共有に、下記を「閲覧者」で追加してください。\n"
+        f"対応：スプレッドシートの共有に、下記を「{role}」で追加してください。\n"
         f"`{SERVICE_ACCOUNT}`\n"
         f"※復旧するまで約{REPEAT_HOURS}時間おきにお知らせします。"
     )
