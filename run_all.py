@@ -57,7 +57,7 @@ CLIENTS = [
     ("tasukaru_shinki", reporter_tasukaru_shinki),
     ("dart_point", reporter_dart_point),
     ("gmail_inbox", reporter_gmail_inbox),
-    # ("transcribe", reporter_transcribe),  # 黒江さんの依頼があるまで停止（シートを別作業で使用中）
+    ("transcribe", reporter_transcribe),
 ]
 
 
