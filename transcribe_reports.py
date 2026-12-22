@@ -2,14 +2,18 @@
 botが参加している全チャンネルの【アポ】【資料】投稿を、一覧スプレッドシートへ転記する。
 
 他の処理は「botのリアクション＝処理済み」と判定するため、ここではリアクションを付けない。
-重複は、シートに同じ 案件・企業名・架電日・ステータス があるかで判定する。
+同じ日に同じ企業（または同じ電話番号）が入力済みなら、案件名が違っても入力しない。
+入力しなかったもの・迷うものは、クライアント報告用--下書き--へ報告する。
+報告を繰り返さないように、処理した投稿は STATE_FILE に記録する。
 """
 
 import datetime
 import html
+import json
 import os
 import re
 import time
+import unicodedata
 from zoneinfo import ZoneInfo
 
 from dotenv import load_dotenv
@@ -31,7 +35,14 @@ LOOKBACK_DAYS = 7  # 週末や連休、実行の失敗があっても拾える�
 WRITE_FROM_HOUR = 19  # その日の分は19時以降の実行でまとめて記帳する
 # 報告の下書き（元の投稿の写し）が流れるチャンネルは除く
 EXCLUDE_CHANNELS = {"C0BC7SYFP36"}
-TRIGGER = re.compile(r"【\s*(アポ(?!見込)|資料)")
+REPORT_CHANNEL = "C0BC7SYFP36"  # クライアント報告用--下書き--
+STATE_FILE = "last_timestamp_transcribe.txt"  # この名前のファイルは定期実行が保存してくれる
+RECENT_DAYS = 30  # この日数以内に同じ企業があれば、入力したうえで確認をお願いする
+# シート上の案件名（未登録のチャンネルはチャンネル名のまま入れる）
+PROJECT_NAMES = {"サムライズさま": "2026年サムライズ様"}
+# Slackの表示名に苗字と名前の区切りがない人
+SURNAMES = ("野田", "内海", "松野", "羽成", "遠藤", "山田", "津田", "鷲尾", "藤田", "向井", "野村", "山内")
+TRIGGER = re.compile(r"【\s*(アポ(?!見込)|資料(?:送付|依頼|】))")
 
 
 def clean(text):
@@ -42,17 +53,19 @@ def clean(text):
 
 
 def field(text, *labels):
-    """「ラベル：値」の行から値を取る（値が空なら次の行は拾わない）"""
+    """「ラベル：値」または「■【ラベル】値」の行から値を取る（値が空なら次の行は拾わない）"""
+    head = r"(?m)^[ \t　・◆■□●>]*"
     for label in labels:
-        m = re.search(rf"(?m)^[\s　・◆■●>]*{label}[ \t　]*[：:][ \t　]*(.*)$", text)
-        if m and m.group(1).strip(" \t　-ー"):
-            return m.group(1).strip(" \t　")
+        for pattern in (rf"{head}{label}[ \t　]*[：:](.*)$", rf"{head}【[ \t　]*{label}[ \t　]*】[ \t　]*[：:]?(.*)$"):
+            m = re.search(pattern, text)
+            if m and m.group(1).strip(" \t　-ー"):
+                return m.group(1).strip(" \t　")
     return ""
 
 
 def memo(text):
     m = re.search(r"[＜<【\[]\s*メモ\s*[＞>】\]](.*)", text, re.S)
-    return m.group(1).strip() if m else ""
+    return m.group(1).strip() if m else field(text, "備考")
 
 
 def parse(raw):
@@ -60,27 +73,83 @@ def parse(raw):
     text = clean(raw)
     m = TRIGGER.search(text)
     company = field(text, "企業名", "会社名", "社名", "法人名")
-    if not m or not company:
+    if not m:
         return None
     department = " ".join(v for v in (field(text, "担当部署", "部署"), field(text, "役職")) if v)
     return {
-        "status": "アポ" if m.group(1) == "アポ" else "資料送付",
+        "status": "アポ" if m.group(1).startswith("アポ") else "資料送付",
         "company": company,
         "phone": field(text, "電話番号", "電話", "TEL"),
         "email": field(text, "e-mail", "E-mail", "Email", "mail", "メールアドレス", "メール"),
         "hp": field(text, "HP", "ＨＰ", "URL"),
-        "person": field(text, "氏名", "担当者名", "ご担当者", "担当者"),
+        "person": field(text, "氏名", "名前", "担当者名", "ご担当者", "担当者"),
         "department": department,
         "memo": memo(text),
     }
 
 
-def key(project, company, date, status):
-    day = "/".join(str(int(n)) for n in re.findall(r"\d+", date))
-    return (project.strip(), re.sub(r"[\s　]", "", company).lower(), day, status)
+def surname(name):
+    name = name.strip()
+    first = re.split(r"[\s　]+", name)[0]
+    return next((s for s in SURNAMES if first.startswith(s)), first)
 
 
-def collect(client):
+def norm_company(name):
+    name = unicodedata.normalize("NFKC", name)
+    short = re.sub(r"株式会社|有限会社|\(株\)|\(有\)|\(.*?\)|\s", "", name).lower()
+    return short or name.lower()
+
+
+def phones(value):
+    found = re.findall(r"\d[\d\-‐ー()]{7,}\d", unicodedata.normalize("NFKC", value))
+    return {d for d in (re.sub(r"\D", "", f) for f in found) if len(d) >= 9}
+
+
+def to_date(value):
+    m = re.search(r"(\d{4})[/\-.年](\d{1,2})[/\-.月](\d{1,2})", value)
+    try:
+        return datetime.date(*map(int, m.groups())) if m else None
+    except ValueError:
+        return None
+
+
+def judge(item, records):
+    """(入力するか, 報告する理由) を返す"""
+    day = to_date(item["date"])
+    name, numbers = norm_company(item["company"]), phones(item["phone"])
+    same_name = [r for r in records if r["name"] == name]
+    for r in same_name:
+        if r["date"] == day and r["status"] == item["status"]:
+            return False, f"同じ日に入力済みのため入力していません（{r['project']}）"
+    for r in records:
+        if r["date"] == day and r["status"] == item["status"] and numbers & r["phones"]:
+            return False, f"同じ日に同じ電話番号が入力済みのため入力していません（シート上は「{r['company']}」）"
+    recent = [r for r in same_name if r["date"] and 0 <= (day - r["date"]).days <= RECENT_DAYS]
+    if recent:
+        r = recent[-1]
+        return True, f"入力しましたが、{r['date']:%m/%d}にも同じ企業があります（{r['project']}・{r['status']}）"
+    return True, ""
+
+
+def record(project, company, phone, date, status):
+    return {"project": project, "company": company, "name": norm_company(company),
+            "phones": phones(phone), "date": to_date(date), "status": status}
+
+
+def load_state():
+    try:
+        with open(STATE_FILE, encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return []
+
+
+def save_state(done):
+    with open(STATE_FILE, "w", encoding="utf-8") as f:
+        json.dump(done[-2000:], f)
+
+
+def collect(client, done=()):
     channels, cursor = [], None
     while True:
         res = client.users_conversations(
@@ -106,17 +175,20 @@ def collect(client):
             if msg.get("bot_id"):
                 continue
             item = parse(msg.get("text", ""))
-            if not item:
+            post_id = f"{ch['id']}:{msg['ts']}"
+            if not item or post_id in done:
                 continue
             uid = msg.get("user", "")
             if uid not in names:
                 try:
                     profile = client.users_info(user=uid)["user"]["profile"]
-                    names[uid] = re.split(r"[\s　]+", (profile.get("real_name") or "").strip())[0]
+                    names[uid] = surname(profile.get("real_name") or "")
                 except SlackApiError:
                     names[uid] = ""
             date = datetime.datetime.fromtimestamp(float(msg["ts"]), JST).strftime("%Y/%m/%d")
-            rows.append({**item, "project": ch["name"], "date": date, "poster": names[uid]})
+            rows.append({**item, "project": PROJECT_NAMES.get(ch["name"], ch["name"]), "date": date,
+                         "poster": names[uid], "id": post_id,
+                         "link": f"https://tasukaruhq.slack.com/archives/{ch['id']}/p{msg['ts'].replace('.', '')}"})
     return rows
 
 
@@ -125,29 +197,44 @@ def as_text(value):
     return f"'{value}" if value else ""
 
 
-def append(items):
+def open_sheet():
     creds = Credentials.from_service_account_file(
         "credentials.json", scopes=["https://www.googleapis.com/auth/spreadsheets"])
-    ws = gspread.authorize(creds).open_by_key(SPREADSHEET_ID).worksheet(SHEET_NAME)
-    existing = ws.get_all_values()
-    seen = {key(r[1], r[3], r[9], r[2]) for r in existing[1:] if len(r) > 9}
-    number = max((int(r[0]) for r in existing[1:] if r and r[0].isdigit()), default=0)
+    return gspread.authorize(creds).open_by_key(SPREADSHEET_ID).worksheet(SHEET_NAME)
 
-    new_rows = []
+
+def plan(items, existing):
+    """追記する行と、報告する内容を組み立てる"""
+    records = [record(r[1], r[3], r[4], r[9], r[2]) for r in existing[1:] if len(r) > 9]
+    number = max((int(r[0]) for r in existing[1:] if r and r[0].isdigit()), default=0)
+    new_rows, notes = [], []
     for i in items:
-        k = key(i["project"], i["company"], i["date"], i["status"])
-        if k in seen:
+        if not i["company"]:
+            notes.append((i, "企業名が読み取れないため入力していません"))
             continue
-        seen.add(k)
+        write, reason = judge(i, records)
+        if reason:
+            notes.append((i, reason))
+        if not write:
+            continue
+        records.append(record(i["project"], i["company"], i["phone"], i["date"], i["status"]))
         number += 1
         new_rows.append([
             number, as_text(i["project"]), i["status"], as_text(i["company"]), as_text(i["phone"]),
             as_text(i["email"]), as_text(i["hp"]), as_text(i["person"]), as_text(i["department"]),
             i["date"], as_text(i["poster"]), as_text(i["memo"]),
         ])
-    if new_rows:
-        ws.append_rows(new_rows, value_input_option="USER_ENTERED", table_range="A1")
-    print(f"  → 転記: {len(new_rows)} 件（対象 {len(items)} 件）")
+    return new_rows, notes
+
+
+def report(client, notes, count):
+    lines = [f"・{i['company'] or '（企業名なし）'}（{i['project']}・{i['status']}・{i['date']}）\n　{reason}\n　{i['link']}"
+             for i, reason in notes]
+    for start in range(0, len(lines), 15):
+        client.chat_postMessage(
+            channel=REPORT_CHANNEL, unfurl_links=False,
+            text=f"{os.getenv('SLACK_MENTION', '')}\n【アポ・資料の記帳】{count}件を記帳しました。下記はご確認ください。\n"
+                 + "\n".join(lines[start:start + 15]))
 
 
 def main():
@@ -160,15 +247,27 @@ def main():
         return
     client = WebClient(token=token)
     client.retry_handlers.append(RateLimitErrorRetryHandler(max_retry_count=2))
-    items = collect(client)
+    done = load_state()
+    items = collect(client, set(done))
     if not items:
         print("  → 転記対象の投稿はありません")
         return
     try:
-        append(items)
+        ws = open_sheet()
+        new_rows, notes = plan(items, ws.get_all_values())
+        if new_rows:
+            ws.append_rows(new_rows, value_input_option="USER_ENTERED", table_range="A1")
     except Exception as e:
         print(f"スプレッドシートエラー: {e!r}")
         notify_sheet_error("アポ・資料の転記先", e)
+        return
+    save_state(done + [i["id"] for i in items])
+    print(f"  → 記帳: {len(new_rows)} 件 / 報告: {len(notes)} 件")
+    if notes:
+        try:
+            report(client, notes, len(new_rows))
+        except SlackApiError as e:
+            print(f"  → 報告の投稿に失敗: {e.response.get('error')}")
 
 
 if __name__ == "__main__":
