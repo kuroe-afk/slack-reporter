@@ -27,7 +27,8 @@ SPREADSHEET_ID = "1i82-utine90fvqrzHQYlS9PleBmXeZUVGhpSpKRvppc"
 SHEET_NAME = "シート1"
 JST = ZoneInfo("Asia/Tokyo")
 START = datetime.datetime(2026, 12, 22, tzinfo=JST)  # これより前の投稿は転記しない
-LOOKBACK_DAYS = 3
+LOOKBACK_DAYS = 7  # 週末や連休、実行の失敗があっても拾えるようにする（重複はしない）
+WRITE_FROM_HOUR = 19  # その日の分は19時以降の実行でまとめて記帳する
 # 報告の下書き（元の投稿の写し）が流れるチャンネルは除く
 EXCLUDE_CHANNELS = {"C0BC7SYFP36"}
 TRIGGER = re.compile(r"【\s*(アポ(?!見込)|資料)")
@@ -150,6 +151,9 @@ def append(items):
 
 
 def main():
+    if datetime.datetime.now(JST).hour < WRITE_FROM_HOUR:
+        print(f"  → {WRITE_FROM_HOUR}時以降にまとめて記帳します")
+        return
     token = os.getenv("SLACK_BOT_TOKEN")
     if not token:
         print("エラー: SLACK_BOT_TOKEN が未設定です")
