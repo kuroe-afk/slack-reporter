@@ -32,6 +32,7 @@ import fetch_slack_leanstack as reporter_leanstack
 import fetch_slack_dart_point as reporter_dart_point
 import fetch_slack_tasukaru_shinki as reporter_tasukaru_shinki
 import fetch_gmail_inbox as reporter_gmail_inbox
+import transcribe_reports as reporter_transcribe
 
 CLIENTS = [
     ("汎用", reporter_generic),
@@ -56,6 +57,7 @@ CLIENTS = [
     ("tasukaru_shinki", reporter_tasukaru_shinki),
     ("dart_point", reporter_dart_point),
     ("gmail_inbox", reporter_gmail_inbox),
+    ("transcribe", reporter_transcribe),
 ]
 
 
