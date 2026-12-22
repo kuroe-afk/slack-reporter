@@ -63,6 +63,27 @@ def field(text, *labels):
     return ""
 
 
+PHONE_LABEL = r"(?:固定|携帯|会社|直通|代表)?[ \t　]*(?:電話番号|電話|TEL|携帯番号|携帯|固定番号)"
+PHONE_NUMBER = r"[(（]?0\d{0,4}[)）]?[\-‐ー−－ ]?\d{1,4}[\-‐ー−－ ]?\d{3,4}"
+
+
+def phone_numbers(text):
+    """電話の行（と、番号だけが続く次の行）にある番号を全部拾う"""
+    numbers, in_phone = [], False
+    for line in text.split("\n"):
+        labeled = re.match(rf"^[ \t　・◆■□●>]*【?[ \t　]*{PHONE_LABEL}", line, re.I)
+        in_phone = bool(labeled) or (in_phone and bool(re.match(r"^[ \t　/／（(]*[0０]", line)))
+        if in_phone:
+            numbers += [n.strip() for n in re.findall(PHONE_NUMBER, unicodedata.normalize("NFKC", line))]
+    return list(dict.fromkeys(numbers))
+
+
+def preferred_phone(numbers):
+    """固定電話と携帯電話の両方があれば固定電話を選ぶ"""
+    landlines = [n for n in numbers if not re.match(r"0[789]0", re.sub(r"\D", "", n))]
+    return (landlines or numbers or [""])[0]
+
+
 def memo(text):
     m = re.search(r"[＜<【\[]\s*メモ\s*[＞>】\]](.*)", text, re.S)
     return m.group(1).strip() if m else field(text, "備考")
@@ -76,10 +97,12 @@ def parse(raw):
     if not m:
         return None
     department = " ".join(v for v in (field(text, "担当部署", "部署"), field(text, "役職")) if v)
+    numbers = phone_numbers(text)
     return {
         "status": "アポ" if m.group(1).startswith("アポ") else "資料送付",
         "company": company,
-        "phone": field(text, "電話番号", "電話", "TEL"),
+        "phone": preferred_phone(numbers) or field(text, "電話番号", "電話", "TEL"),
+        "all_phones": " ".join(numbers),
         "email": field(text, "e-mail", "E-mail", "Email", "mail", "メールアドレス", "メール"),
         "hp": field(text, "HP", "ＨＰ", "URL"),
         "person": field(text, "氏名", "名前", "担当者名", "ご担当者", "担当者"),
@@ -116,7 +139,7 @@ def to_date(value):
 def judge(item, records):
     """(入力するか, 報告する理由) を返す"""
     day = to_date(item["date"])
-    name, numbers = norm_company(item["company"]), phones(item["phone"])
+    name, numbers = norm_company(item["company"]), phones(item.get("all_phones") or item["phone"])
     same_name = [r for r in records if r["name"] == name]
     for r in same_name:
         if r["date"] == day and r["status"] == item["status"]:
